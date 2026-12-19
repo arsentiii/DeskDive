@@ -1099,9 +1099,13 @@ fn dispatch(mut cli: Cli) -> Result<(), Error> {
         }
         // The MCP client starts the server later, with its own environment. A
         // session chosen here must travel with the command, or a mixed desktop
-        // would quietly fall back to XWayland.
+        // would quietly fall back to XWayland. An explicit flag wins over the
+        // environment, matching session detection precedence.
         #[cfg(target_os = "linux")]
-        if let Some(session) = cli.session {
+        if let Some(session) = cli
+            .session
+            .or_else(|| std::env::var("DESKDIVE_SESSION").ok()?.parse().ok())
+        {
             command.extend([PathBuf::from("--session"), PathBuf::from(session.id())]);
         }
         if let Some(file) = cli.config {

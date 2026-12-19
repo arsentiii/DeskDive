@@ -104,6 +104,7 @@ fn printed_mcp_config_keeps_the_hud_top_offset() {
         .env("HOME", dir.path())
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
+        .env_remove("DESKDIVE_SESSION")
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(0));
@@ -1811,6 +1812,7 @@ fn hud_scale_is_finite_bounded_and_explicit_even_at_one() {
     for value in ["0.5", "1", "3.0", "0", "-1", "NaN", "inf", "3.5"] {
         let output = Command::new(BIN)
             .env_remove("DISPLAY")
+            .env_remove("DESKDIVE_SESSION")
             .args(["mcp", "--print-config", "--hud-scale", value])
             .output()
             .unwrap();
