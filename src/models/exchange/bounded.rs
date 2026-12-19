@@ -317,6 +317,7 @@ impl<C: Codec> Client<C> {
                     cfg.usage.record_retry();
                 }
                 epoch.count_upload(&cfg.usage);
+                crate::models::dev::request(cfg.model.as_deref(), epoch.sending_image(), retry);
                 self.codec.request(cfg, tools, epoch, prior, turn)
             },
         )

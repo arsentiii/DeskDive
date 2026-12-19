@@ -138,6 +138,9 @@ pub enum Command {
         /// Disable microphone input and audio playback.
         #[arg(long)]
         text_only: bool,
+        /// Trace local model requests, actions and results on stderr. May show sensitive text.
+        #[arg(long)]
+        dev: bool,
         /// Hide the HUD. With no display, only conversation is available.
         #[arg(long)]
         headless: bool,

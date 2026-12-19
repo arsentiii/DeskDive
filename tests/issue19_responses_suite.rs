@@ -1191,3 +1191,98 @@ async fn responses_replaces_the_live_frame_and_retires_the_session() {
         (15, 21, 9)
     );
 }
+
+#[tokio::test]
+async fn dev_trace_links_actions_and_feedback_without_exposing_private_fields() {
+    let listener = bind().await;
+    let plain = brain::build(&profile(&listener), Some("hidden-header")).unwrap();
+    let lines = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = lines.clone();
+    let traced = deskdive::models::dev::trace(plain.clone(), move |line| {
+        sink.lock().unwrap().push(line.to_owned());
+    });
+    let server = tokio::spawn(async move {
+        let (socket, _, _) = request(&listener).await;
+        sse(socket,&[
+            json!({"type":"response.output_item.done","output_index":0,"item":{
+                "type":"reasoning","encrypted_content":"hidden-data",
+                "content":[{"type":"reasoning_text","text":"hidden-thought"}],
+                "summary":[{"type":"summary_text","text":"Use the search field."}]}}),
+            call(1,"c1","text"),
+            json!({"type":"response.function_call_arguments.done","item_id":"fc_c1","arguments":r#"{"text":"潮鳴り"}"#}),
+            json!({"type":"response.completed"})
+        ]).await;
+        let (socket, _, body) = request(&listener).await;
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["input"][1]["encrypted_content"], "hidden-data");
+        assert_eq!(body["input"][3]["call_id"], "c1");
+        sse(
+            socket,
+            &[
+                json!({"type":"response.output_text.delta","delta":"No "}),
+                json!({"type":"response.output_text.delta","delta":"focus."}),
+                json!({"type":"response.completed"}),
+            ],
+        )
+        .await;
+        let (socket, _, _) = request(&listener).await;
+        respond(
+            socket,
+            "401 Unauthorized",
+            "application/json",
+            r#"{"error":{"code":"InvalidAccountStatus","message":"hidden-detail"}}"#,
+        )
+        .await;
+        let (socket, _, _) = request(&listener).await;
+        sse(socket, &[json!({"type":"response.completed"})]).await;
+    });
+    let actions = run(
+        &*traced,
+        vec![frame(42, 20, 10), BrainInput::Text("search".into())],
+    )
+    .await;
+    assert_eq!(
+        actions,
+        [action("c1", 1, 42, Action::Text("潮鳴り".into()))]
+    );
+    let reply = run(
+        &*traced,
+        vec![BrainInput::ToolResult {
+            command_id: "c1".into(),
+            result: ResultMsg::Failed("Text entry blocked (UnknownFocus)".into()),
+        }],
+    )
+    .await;
+    assert_eq!(reply.last(), Some(&BrainEvent::Finished));
+    assert!(
+        traced
+            .open(context(), prompt("password=hidden-password"))
+            .try_collect::<Vec<_>>()
+            .await
+            .is_err()
+    );
+    let log = lines.lock().unwrap().join("\n");
+    for expected in [
+        "input search",
+        "frame 42 20x10",
+        "request #1 model=fixture images=1",
+        "HTTP 200",
+        "summary Use the search field.",
+        "action c1",
+        "潮鳴り",
+        "result c1",
+        "UnknownFocus",
+        "reply No focus.",
+        "HTTP 401",
+        "InvalidAccountStatus",
+        "[redacted]",
+    ] {
+        assert!(log.contains(expected), "missing {expected} in {log}");
+    }
+    assert!(!log.contains("hidden-") && !log.contains("base64"));
+    assert_eq!(traced.usage(), plain.usage());
+    traced.retire_session("desk").await;
+    run(&*plain, vec![BrainInput::Text("untraced".into())]).await;
+    assert_eq!(lines.lock().unwrap().join("\n"), log);
+    server.await.unwrap();
+}
