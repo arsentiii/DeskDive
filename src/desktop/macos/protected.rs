@@ -6,6 +6,16 @@ pub enum ProtectedEntryReason {
     UnknownFocus,
 }
 
+// A missing focused element is distinct from an unsupported query, a
+// timeout, or a malformed response. Only the first can use visual evidence.
+pub fn ax_focus<T>(status: i32, value: Option<T>) -> Result<Option<T>, ProtectedEntryReason> {
+    match (status, value) {
+        (0, Some(element)) => Ok(Some(element)),
+        (-25212, None) => Ok(None), // kAXErrorNoValue
+        _ => Err(ProtectedEntryReason::UnknownFocus),
+    }
+}
+
 pub fn ax_attribute<T>(status: i32, value: Option<T>) -> Result<Option<T>, ProtectedEntryReason> {
     const ATTRIBUTE_UNSUPPORTED: i32 = -25205;
     const NO_VALUE: i32 = -25212;

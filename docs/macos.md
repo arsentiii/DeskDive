@@ -18,6 +18,14 @@ DeskDive ships prebuilt archives for macOS Apple Silicon (`aarch64-apple-darwin`
 - Build from source with the macOS 14 SDK or newer. The Objective-C bridge (`build.rs`) defaults to an `11.0` deployment target, matching the release workflow.
 - If you override `MACOSX_DEPLOYMENT_TARGET`, keep it below `14.0` to retain the runtime Quartz fallback on older systems.
 
+## When a click works but text entry is blocked
+
+Some custom controls expose a focused window while both the system and application return `kAXErrorNoValue` for `AXFocusedUIElement`. For a plain text action within 15 seconds of a single left click by DeskDive, the macOS backend can check for a blinking insertion caret near the click. Keep the pointer still and the field visible. DeskDive samples the clicked display for up to 1.8 seconds and compares a small crop locally. These extra frames stay on the device.
+
+The check requires a stable foreground window and matching Accessibility hit tests at the click and caret. It applies once, to a single line of up to 256 characters. Simulated keys and clipboard paste still require normal Accessibility checks. Secure Input, recognized password fields, permission failures, ambiguous motion and suspected credentials block this fallback. A custom field may hide its security properties, so enter sensitive information manually.
+
+DeskDive reports visually targeted input as `applied_unverified` and takes a fresh observation for the normal verification flow. Check that the text appears in the intended field before continuing. If you see `UnknownFocus`, check for partial input before clicking in the field again or completing it manually. A steady or hidden caret cannot pass this check.
+
 ## Verified on Apple Silicon (v0.4.0)
 
 Tested on bare-metal Apple M4 (`macOS 27.3`, 4K `3840x2160` 2x Retina, `1920x1080` pt):

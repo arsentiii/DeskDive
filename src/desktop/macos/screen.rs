@@ -389,6 +389,38 @@ fn focused_pid() -> Option<i32> {
     }
 }
 
+// Window identity and bounds in Quartz points, independent of screen scale.
+pub(super) fn window_at(point: CGPoint) -> Option<(i32, u32, CGRect)> {
+    let _pool = Pool::new();
+    let list = window::copy_window_info(
+        window::kCGWindowListOptionOnScreenOnly | window::kCGWindowListExcludeDesktopElements,
+        0,
+    )?;
+    for dict in &list {
+        unsafe {
+            let value = |key| CFDictionaryGetValue(*dict, key);
+            if msg!(value(window::kCGWindowLayer.cast()), c"intValue", i32) != 0 {
+                continue;
+            }
+            let bounds = value(window::kCGWindowBounds.cast());
+            let mut rect = CGRect::default();
+            if bounds.is_null() || !CGRectMakeWithDictionaryRepresentation(bounds, &mut rect) {
+                return None;
+            }
+            if rect.contains(&point) {
+                let pid = msg!(value(window::kCGWindowOwnerPID.cast()), c"intValue", i32);
+                let id = msg!(
+                    value(window::kCGWindowNumber.cast()),
+                    c"unsignedIntValue",
+                    u32
+                );
+                return (pid > 0 && id > 0).then_some((pid, id, rect));
+            }
+        }
+    }
+    None
+}
+
 pub(super) fn active_window(screens: &[Screen]) -> Option<WindowInfo> {
     let _pool = Pool::new();
     let pid = focused_pid().unwrap_or_else(|| unsafe {

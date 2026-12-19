@@ -507,7 +507,25 @@ impl Work {
                 (self.apply(&before, Primitive::Key { chord }).await?, None)
             }
             Update::Ready(Action::Text(text)) => {
-                (self.apply(&before, Primitive::Text(text)).await?, None)
+                let input = self.apply(&before, Primitive::Text(text));
+                #[cfg(target_os = "macos")]
+                let receipt = {
+                    let (result, visual) = crate::desktop::macos::with_visual_focus(input).await;
+                    let receipt = result?;
+                    if visual {
+                        if let Err(failure) = self.after(receipt).await {
+                            return Ok(failure);
+                        }
+                        return Ok(ResultMsg::AppliedUnverified {
+                            receipt,
+                            reason: "Sent text after detecting a blinking caret. Check the intended field in the new screenshot before continuing. Do not automatically retype.".into(),
+                        });
+                    }
+                    receipt
+                };
+                #[cfg(not(target_os = "macos"))]
+                let receipt = input.await?;
+                (receipt, None)
             }
             Update::Ready(Action::Scroll {
                 target: Target::Point(target),

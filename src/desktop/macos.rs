@@ -13,13 +13,16 @@ use core_graphics::{
 };
 use std::sync::{Mutex, RwLock};
 
+mod caret;
 mod filter;
 mod monitor;
 pub(crate) mod objc;
 mod protected;
 mod screen;
+mod visual;
 pub(crate) use screen::Screen;
 pub(crate) use screen::{capture_capabilities, screens};
+pub(crate) use visual::with_visual_focus;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Hud {
@@ -105,6 +108,8 @@ struct Input {
     flags: Flags,
     held: Vec<MouseButton>,
     clicks: u8,
+    pending_click: Option<visual::Click>,
+    last_click: Option<visual::Click>,
 }
 
 #[derive(Clone)]
@@ -206,7 +211,12 @@ impl OwnedCF {
             let key = OwnedCF(key);
             let mut value = std::ptr::null();
             let status = AXUIElementCopyAttributeValue(self.0, key.0, &mut value);
-            protected::ax_attribute(status, (!value.is_null()).then(|| Self(value)))
+            let value = (!value.is_null()).then(|| Self(value));
+            if name == c"AXFocusedUIElement" {
+                protected::ax_focus(status, value)
+            } else {
+                protected::ax_attribute(status, value)
+            }
         }
     }
     fn string(&self, name: &CStr) -> Result<Option<String>, ProtectedEntryReason> {
@@ -226,46 +236,79 @@ impl OwnedCF {
             Ok(Some(text.to_owned()))
         }
     }
-}
-fn check_protected_entry() -> Result<(), DesktopError> {
-    const AX_TIMEOUT_SECS: f32 = 0.15;
-    let secure = unsafe { IsSecureEventInputEnabled() != 0 };
-    let trusted = unsafe { AXIsProcessTrusted() != 0 };
-    let focused = if !secure && trusted {
+    fn element(self) -> Result<Self, ProtectedEntryReason> {
         unsafe {
-            let system = AXUIElementCreateSystemWide();
-            if system.is_null() {
-                None
-            } else {
-                AXUIElementSetMessagingTimeout(system, AX_TIMEOUT_SECS);
-                let element = OwnedCF(system)
-                    .attribute(c"AXFocusedUIElement")
-                    .ok()
-                    .flatten()
-                    .filter(|v| CFGetTypeID(v.0) == AXUIElementGetTypeID());
-                if let Some(el) = &element {
-                    AXUIElementSetMessagingTimeout(el.0, AX_TIMEOUT_SECS);
-                }
-                element
+            if CFGetTypeID(self.0) != AXUIElementGetTypeID() {
+                return Err(UnknownFocus);
             }
+            AXUIElementSetMessagingTimeout(self.0, 0.15);
         }
-    } else {
-        None
+        Ok(self)
+    }
+
+    fn check_role(&self) -> Result<(), ProtectedEntryReason> {
+        let role = self.string(c"AXRole")?;
+        let subrole = self.string(c"AXSubrole");
+        protected::evaluate_protected_entry(
+            false,
+            true,
+            role.as_deref(),
+            subrole
+                .as_ref()
+                .map(|s| s.as_deref())
+                .map_err(|_| UnknownFocus),
+        )
+    }
+}
+
+fn trusted_system() -> Result<OwnedCF, ProtectedEntryReason> {
+    unsafe {
+        if IsSecureEventInputEnabled() != 0 {
+            return Err(ProtectedEntryReason::SecureInput);
+        }
+        if AXIsProcessTrusted() == 0 {
+            return Err(ProtectedEntryReason::Untrusted);
+        }
+        let system = AXUIElementCreateSystemWide();
+        if system.is_null() {
+            return Err(UnknownFocus);
+        }
+        OwnedCF(system).element()
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Focus {
+    Known,
+    Missing,
+}
+
+fn entry_focus() -> Result<Focus, ProtectedEntryReason> {
+    let Some(element) = trusted_system()?.attribute(c"AXFocusedUIElement")? else {
+        return Ok(Focus::Missing);
     };
-    // Missing focus or role always blocks entry. Only AXSubrole is optional.
-    let read = |key: &CStr| focused.as_ref().ok_or(UnknownFocus)?.string(key);
-    let role = read(c"AXRole").ok().flatten();
-    let subrole = read(c"AXSubrole");
-    protected::evaluate_protected_entry(
-        secure,
-        trusted,
-        role.as_deref(),
-        subrole
-            .as_ref()
-            .map(|s| s.as_deref())
-            .map_err(|_| UnknownFocus),
-    )
-    .map_err(|reason| DesktopError::Unavailable(format!("Text entry blocked ({reason:?})")))
+    element.element()?.check_role()?;
+    Ok(Focus::Known)
+}
+
+fn blocked(reason: ProtectedEntryReason) -> DesktopError {
+    let help = match reason {
+        UnknownFocus => {
+            "Cannot verify the input destination. Check for partial text, click inside the field and keep it active, or type manually."
+        }
+        ProtectedEntryReason::Untrusted => {
+            "Check Accessibility permission for the app running DeskDive."
+        }
+        _ => "Protected input is active. Enter the text manually.",
+    };
+    DesktopError::Unavailable(format!("Text entry blocked ({reason:?}). {help}"))
+}
+
+fn check_protected_entry() -> Result<(), DesktopError> {
+    match entry_focus().map_err(blocked)? {
+        Focus::Known => Ok(()),
+        Focus::Missing => Err(blocked(UnknownFocus)),
+    }
 }
 
 fn source() -> Result<CGEventSource, DesktopError> {
@@ -444,13 +487,35 @@ impl Driver for MacDesktop {
     }
 
     fn click_count(&self, count: u8) {
-        self.input.lock().unwrap().clicks = count;
+        let mut state = self.input.lock().unwrap();
+        state.clicks = count;
+        // Also called when input is released on cancellation or takeover.
+        state.last_click = None;
+    }
+
+    fn record(&self, primitive: Primitive) {
+        let mut state = self.input.lock().unwrap();
+        state.last_click = match primitive {
+            Primitive::Click {
+                button: MouseButton::Left,
+                count: 1,
+                ..
+            } if state.flags.is_empty() && state.held.is_empty() => state.pending_click.take(),
+            _ => None,
+        };
     }
 
     fn button(&self, button: MouseButton, pressed: bool) -> Result<(), DesktopError> {
         let mut state = self.input.lock().unwrap();
         let (b, down, up, _) = button_events(button);
         let p = cursor()?;
+        if pressed {
+            state.pending_click = if state.clicks == 1 && button == MouseButton::Left {
+                visual::Click::at(p)
+            } else {
+                None
+            };
+        }
         let event = CGEvent::new_mouse_event(source()?, if pressed { down } else { up }, p, b)
             .map_err(event_error)?;
         event.set_integer_value_field(Field::MOUSE_EVENT_CLICK_STATE, state.clicks.max(1).into());
@@ -520,8 +585,7 @@ impl Driver for MacDesktop {
     }
 
     async fn type_text(&self, text: &str) -> Result<(), DesktopError> {
-        driver::type_chars(text, |ch| {
-            check_protected_entry()?;
+        visual::type_checked(self, text, |ch| {
             let source = source()?;
             let down = CGEvent::new_keyboard_event(source.clone(), 0, true).map_err(event_error)?;
             let up = CGEvent::new_keyboard_event(source, 0, false).map_err(event_error)?;

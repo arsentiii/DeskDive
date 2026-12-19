@@ -285,3 +285,61 @@ fn companion_pass_through_ignores_painted_halo_margin_and_maps_interactive_point
         None
     );
 }
+
+#[path = "../src/desktop/macos/caret.rs"]
+mod caret;
+
+#[test]
+fn visual_focus_requires_a_reversible_caret_near_the_click() {
+    use caret::Blink;
+    use image::{Rgba, RgbaImage};
+    use std::time::Duration;
+    let blank = RgbaImage::from_pixel(500, 100, Rgba([32, 32, 32, 255]));
+    let draw = |x, y, w, h| {
+        let mut frame = blank.clone();
+        for col in x..x + w {
+            for row in y..y + h {
+                frame.put_pixel(col, row, Rgba([240, 240, 240, 255]));
+            }
+        }
+        frame
+    };
+    let on = draw(64, 35, 2, 30);
+    let ms = Duration::from_millis;
+    for (first, second) in [(&blank, &on), (&on, &blank)] {
+        let mut blink = Blink::new(first.clone(), (260, 50), 2);
+        assert_eq!(blink.observe(first, ms(100)), Some(false));
+        assert_eq!(blink.observe(second, ms(300)), Some(false));
+        assert_eq!(blink.observe(second, ms(450)), Some(false));
+        assert_eq!(blink.observe(first, ms(760)), Some(true));
+        assert_eq!(blink.position(), Some((64, 49)));
+    }
+    for invalid in [
+        draw(64, 35, 12, 30),
+        draw(64, 35, 1, 4),
+        draw(64, 1, 2, 20),
+        draw(440, 35, 2, 30),
+        RgbaImage::new(1, 1),
+    ] {
+        let mut blink = Blink::new(blank.clone(), (260, 50), 2);
+        assert_eq!(blink.observe(&invalid, ms(250)), None);
+    }
+    for (next, t) in [(&blank, 310), (&blank, 1400), (&draw(66, 35, 2, 30), 450)] {
+        let mut blink = Blink::new(blank.clone(), (260, 50), 2);
+        assert_eq!(blink.observe(&on, ms(250)), Some(false));
+        assert_eq!(blink.observe(next, ms(t)), None);
+    }
+}
+
+#[test]
+fn only_explicitly_absent_ax_focus_can_use_visual_evidence() {
+    use protected::{ProtectedEntryReason::UnknownFocus, ax_focus};
+    assert_eq!(ax_focus(0, Some(1)), Ok(Some(1)));
+    assert_eq!(ax_focus::<i32>(-25212, None), Ok(None));
+    assert_eq!(ax_focus(-25212, Some(1)), Err(UnknownFocus));
+    assert_eq!(ax_focus::<i32>(0, None), Err(UnknownFocus));
+    for status in [-25205, -25204, -25211, -25202, -1] {
+        assert_eq!(ax_focus::<i32>(status, None), Err(UnknownFocus));
+        assert_eq!(ax_focus(status, Some(1)), Err(UnknownFocus));
+    }
+}
