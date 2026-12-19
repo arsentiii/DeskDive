@@ -12,6 +12,10 @@ DeskDive is a desktop automation tool that observes the screen and injects mouse
 - **Destructive action gate**: Potentially destructive intents or labels freeze execution in `Reviewing`, release held inputs, and require an explicit desktop click on `Confirm` before the deadline. Timeouts always discard the proposal cleanly.
 - **No remote confirmation**: MCP tools and remote model responses cannot confirm, bypass, or clear a `Reviewing` gate.
 
+## Official distribution channels
+
+Official DeskDive binaries, install scripts, and `SHA256SUMS` are published only from `https://github.com/lymvista/DeskDive` (GitHub Releases and `main`) and indexed at `https://lymvista.github.io/DeskDive/`. Third-party download websites and community-maintained packages are unaffiliated; verify downloaded archives against the release `SHA256SUMS` on GitHub Releases before running them.
+
 ## Code signing policy
 
 Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) (for Windows release binaries built via GitHub Actions).

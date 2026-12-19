@@ -64,6 +64,8 @@ cargo install --locked --git https://github.com/lymvista/DeskDive
 irm https://raw.githubusercontent.com/lymvista/DeskDive/main/scripts/install.ps1 | iex
 ```
 
+공식 사전 빌드 바이너리와 `SHA256SUMS`는 [GitHub Releases](https://github.com/lymvista/DeskDive/releases)에만 게시되며 [lymvista.github.io/DeskDive](https://lymvista.github.io/DeskDive/)에서 색인됩니다. 서드파티 다운로드 사이트와 커뮤니티 유지 관리 패키지는 본 프로젝트와 무관하며 이전 릴리스를 가리킬 수 있으므로 실행 전에 공식 릴리스의 `SHA256SUMS`로 검증하세요.
+
 <details>
 <summary>v0.4.0 릴리스 직접 다운로드 및 플랫폼별 첫 실행 안내</summary>
 

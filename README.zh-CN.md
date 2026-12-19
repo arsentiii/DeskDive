@@ -64,6 +64,8 @@ cargo install --locked --git https://github.com/lymvista/DeskDive
 irm https://raw.githubusercontent.com/lymvista/DeskDive/main/scripts/install.ps1 | iex
 ```
 
+官方预编译包与 `SHA256SUMS` 仅发布在 [GitHub Releases](https://github.com/lymvista/DeskDive/releases)，并通过 [lymvista.github.io/DeskDive](https://lymvista.github.io/DeskDive/zh/) 提供索引。第三方下载站及社区维护的软件源均与本项目无隶属关系，版本可能滞后；安装前请对照官方 `SHA256SUMS` 校验。
+
 <details>
 <summary>v0.4.0 预编译包下载与各平台首次运行说明</summary>
 

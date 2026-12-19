@@ -64,6 +64,8 @@ cargo install --locked --git https://github.com/lymvista/DeskDive
 irm https://raw.githubusercontent.com/lymvista/DeskDive/main/scripts/install.ps1 | iex
 ```
 
+Los binarios precompilados oficiales y `SHA256SUMS` se publican únicamente en [GitHub Releases](https://github.com/lymvista/DeskDive/releases) y se indexan en [lymvista.github.io/DeskDive](https://lymvista.github.io/DeskDive/). Los sitios de descarga de terceros y los paquetes mantenidos por la comunidad no están afiliados y pueden apuntar a versiones anteriores; verifica las descargas contra el archivo `SHA256SUMS` del lanzamiento antes de ejecutarlas.
+
 <details>
 <summary>Descargas directas v0.4.0 y notas de primer inicio</summary>
 
