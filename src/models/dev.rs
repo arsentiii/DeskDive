@@ -25,8 +25,35 @@ tokio::task_local! {
 
 const MAX_TEXT: usize = 2048;
 
+fn sensitive(text: &str) -> bool {
+    if contains_sensitive_memory(text) {
+        return true;
+    }
+    let lower = text.to_ascii_lowercase();
+    lower.contains(";base64,")
+        || lower.contains("x-api-key")
+        || lower.contains("x-goog-api-key")
+        || lower.contains("?key=")
+        || lower.contains("&key=")
+        || text.split("://").skip(1).any(|url| {
+            url.chars()
+                .take_while(|c| !c.is_whitespace() && !matches!(c, '/' | '?' | '#'))
+                .any(|c| c == '@')
+        })
+}
+
+// Inspect strings before JSON escaping can hide quoted credential names.
+fn sensitive_payload(value: &Value) -> bool {
+    match value {
+        Value::String(text) => sensitive(text),
+        Value::Array(items) => items.iter().any(sensitive_payload),
+        Value::Object(fields) => fields.values().any(sensitive_payload),
+        _ => false,
+    }
+}
+
 fn safe(text: &str) -> String {
-    if contains_sensitive_memory(text) || text.contains(";base64,") {
+    if sensitive(text) {
         return "[redacted]".into();
     }
     let mut chars = text.chars();
@@ -56,6 +83,15 @@ impl Trace {
         ));
     }
 
+    fn command(&self, label: &str, id: &str, payload: Value) {
+        let label = format!("{label} {}", safe(id));
+        if sensitive_payload(&payload) {
+            self.line(&label, "[redacted]");
+        } else {
+            self.line(&label, &payload.to_string());
+        }
+    }
+
     fn input(&self, input: &BrainInput) {
         match input {
             BrainInput::Text(text) => self.line("input", text),
@@ -69,7 +105,7 @@ impl Trace {
                 ),
             ),
             BrainInput::ToolResult { command_id, result } => {
-                self.line("result", &format!("{command_id} {}", result.wire_payload()))
+                self.command("result", command_id, result.wire_payload())
             }
             _ => {}
         }
@@ -77,14 +113,9 @@ impl Trace {
 
     fn event(&self, event: &Result<BrainEvent, ModelError>) {
         match event {
-            // Never display partial arguments before validation and redaction.
-            Ok(BrainEvent::Update {
-                update: Update::Begin(_) | Update::Delta(_),
-                ..
-            }) => {}
             Ok(BrainEvent::Update { envelope, update }) => {
-                if let Ok(action) = serde_json::to_string(update) {
-                    self.line("action", &format!("{} {action}", envelope.command_id));
+                if let Ok(action) = serde_json::to_value(update) {
+                    self.command("action", &envelope.command_id, action);
                 }
             }
             Ok(BrainEvent::FrameDelivery { delivery, .. }) => {
@@ -174,6 +205,14 @@ impl Brain for Traced {
         stream::poll_fn(move |cx| {
             let next = ACTIVE.sync_scope(trace.clone(), || events.poll_next_unpin(cx));
             if let std::task::Poll::Ready(event) = &next {
+                // Partial arguments are private and do not end a reply.
+                if let Some(Ok(BrainEvent::Update {
+                    update: Update::Begin(_) | Update::Delta(_),
+                    ..
+                })) = event
+                {
+                    return next;
+                }
                 if let Some(Ok(BrainEvent::TextDelta(delta))) = event {
                     // Redact after joining fragments, even when a token spans chunks.
                     for c in delta.chars().take(remaining) {
@@ -216,13 +255,23 @@ mod tests {
             safe(&"潮".repeat(MAX_TEXT + 1)),
             format!("{}…", "潮".repeat(MAX_TEXT))
         );
+        assert_eq!(safe("a\x1b]0;title\x07b"), "a ]0;title b");
+        assert_eq!(
+            safe("https://example.org/?monkey=1"),
+            "https://example.org/?monkey=1"
+        );
         for text in [
+            "X-Api-Key: example",
+            r#"{"x-goog-api-key":"example"}"#,
+            "https://example.org/?key=example",
+            "https://example.org/?a=1&KEY=example",
+            "https://user:pass@example.org/path",
             "password=example",
             "Bearer abc",
             r#"{"text":"sk-test"}"#,
             "data:image/jpeg;base64,abcd",
         ] {
-            assert_eq!(safe(text), "[redacted]");
+            assert_eq!(safe(text), "[redacted]", "{text}");
         }
     }
 }
