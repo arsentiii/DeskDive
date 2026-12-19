@@ -11,7 +11,7 @@ fn help_describes_all_four_commands_and_their_options() {
         ),
         (
             vec!["run", "--help"],
-            vec!["--config", "--prompt", "--text-only", "--headless"],
+            vec!["--config", "--prompt", "--text-only", "--headless", "--dev"],
         ),
         (vec!["doctor", "--help"], vec!["--config", "--json"]),
         (
@@ -2858,4 +2858,23 @@ fn standalone_mcp_discovers_tools_without_model_keys_and_sigint_exits_130() {
     );
     assert_eq!(child.wait().unwrap().code(), Some(130));
     drop(stdin);
+}
+
+#[test]
+fn developer_trace_is_opt_in_and_only_for_run() {
+    use clap::Parser;
+    use deskdive::cli::{Cli, Command};
+    for dev in [false, true] {
+        let mut args = vec!["deskdive", "run", "--text-only"];
+        if dev {
+            args.push("--dev");
+        }
+        let cli = Cli::try_parse_from(args).unwrap();
+        assert!(
+            matches!(cli.command,Some(Command::Run {dev: flag, text_only:true,..}) if flag==dev)
+        );
+    }
+    for subcommand in ["doctor", "mcp", "ui"] {
+        assert!(Cli::try_parse_from(["deskdive", subcommand, "--dev"]).is_err());
+    }
 }

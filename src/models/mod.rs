@@ -15,6 +15,7 @@ pub mod aggregate;
 pub mod brain;
 pub mod catalog;
 pub mod decider;
+pub mod dev;
 pub mod exchange;
 pub mod motor;
 pub mod routing;

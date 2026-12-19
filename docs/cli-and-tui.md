@@ -24,7 +24,7 @@ Every command accepts `--json` for scripting and agent callers, plus `--config <
 
 | Group | Commands | Purpose |
 | --- | --- | --- |
-| **Console & interactive** | `deskdive ui`<br>`deskdive run [--prompt TEXT] [--text-only] [--headless]` | Open the terminal console or start a direct voice/text session. |
+| **Console & interactive** | `deskdive ui`<br>`deskdive run [--prompt TEXT] [--text-only] [--headless] [--dev]` | Open the terminal console or start a direct voice/text session. |
 | **Daemon, session & recording** | `deskdive daemon start\|stop\|status\|run\|logs`<br>`deskdive session status\|pause\|resume\|stop\|reset`<br>`deskdive record start\|status\|stop` | Manage the single-writer background service, inspect or control the live session, or toggle default-off local screen recording. |
 | **Config & models** | `deskdive config show\|migrate`<br>`deskdive provider list\|add\|edit\|remove\|route\|test`<br>`deskdive credential list\|set\|remove` | Inspect/migrate `deskdive.toml`, wire named providers to roles, test reachability without leaking secrets, and store keys privately via stdin. |
 | **Host integration & MCP** | `deskdive connect <claude-code\|codex\|opencode\|cursor\|antigravity>`<br>`deskdive disconnect <host>`<br>`deskdive mcp [--headless] [--print-config]` | Register/remove DeskDive cleanly in coding agent configs, or serve the 6 desktop tools over JSON-RPC stdio. |
@@ -33,6 +33,30 @@ Every command accepts `--json` for scripting and agent callers, plus `--config <
 | **Records & benchmarks** | `deskdive usage [--days N]`<br>`deskdive history [--days N]`<br>`deskdive bench --output <DIR> [--gui]`<br>`deskdive register [--overwrite]` | Summarize token usage and cost, list recorded runs, benchmark capture/models, or register KWin Wayland desktop authorization. |
 
 > **Note**: Changing and persisting UI/pacing preferences (`locale`, `hud_style`, `hud_anchor`, `skin`, `execution_mode`, `pacing`) is currently done in `deskdive ui` (`4 System`) or by editing `deskdive.toml`. CLI flags apply per invocation.
+
+### Trace a standalone session
+
+Run `deskdive run --text-only --dev` to follow the model in your terminal.
+The trace goes to stderr. The usual reply still streams to stdout.
+Match each action to its result by the command ID. A successful HTTP request
+can still lead to a failed desktop action.
+
+```text
+[dev +12ms] request #1 model=example images=1 retry=false
+[dev +890ms] HTTP 200 headers in 878ms
+[dev +921ms] action c1 {"ready":{"text":"hello"}}
+[dev +955ms] result c1 {"reason":"Text entry blocked (UnknownFocus)","status":"failed"}
+```
+
+Frame events show IDs and dimensions. HTTP requests show model, image count,
+retry status and time to response headers. Responses providers may also send
+a public summary. DeskDive omits raw images, audio, headers and private reasoning.
+It masks common credential patterns and limits each preview to 2,048 characters.
+Prompts, action arguments and replies can still contain sensitive information.
+Review terminal output before sharing it. DeskDive creates no extra trace file.
+
+This flag applies to the local model. If a resident daemon owns the session,
+stop it before starting a traced run. Local shortcuts can skip the model entirely.
 
 ### Common CLI examples
 

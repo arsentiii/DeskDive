@@ -283,7 +283,26 @@ async fn launch(
         });
     }
     let ledger = Arc::new(JsonlLedger::new(root.join("telemetry"))?);
-    let (models, runtime, decision) = bind_runtime(&app, &store, ledger.clone())?;
+    let (mut models, runtime, decision) = bind_runtime(&app, &store, ledger.clone())?;
+    if matches!(command, Command::Run { dev: true, .. }) {
+        eprintln!(
+            "[dev] Local model trace enabled. Prompts, actions and replies may contain sensitive text."
+        );
+        if let Some(effort) = app
+            .providers
+            .get(app.routing.brain.provider())
+            .and_then(|p| p.reasoning_effort.as_deref())
+            && matches!(
+                effort,
+                "none" | "minimal" | "low" | "medium" | "high" | "xhigh"
+            )
+        {
+            eprintln!("[dev] configured reasoning_effort={effort}");
+        }
+        models.brain = deskdive::models::dev::trace(models.brain, |line| {
+            let _ = writeln!(io::stderr().lock(), "{line}");
+        });
+    }
     let headless = match command {
         Command::Mcp { headless, .. } => *headless || !desktop.capabilities().capture,
         Command::Run { headless, .. } => *headless,
@@ -1040,6 +1059,10 @@ async fn execute(mut cli: Cli) -> Result<(), Error> {
                     tracing::info!("MCP ready over resident daemon IPC");
                     Ok(mcp::serve_stdio_over_ipc(host).await?)
                 }
+                Command::Run { dev: true, .. } => Err(
+                    "The active daemon owns model execution. Stop it before using run --dev."
+                        .into(),
+                ),
                 Command::Run { prompt, .. } => interactive::attached(host, prompt).await,
                 _ => unreachable!(),
             }
@@ -1294,6 +1317,7 @@ mod tests {
         };
         let run = Command::Run {
             prompt: None,
+            dev: false,
             text_only: false,
             headless: false,
         };

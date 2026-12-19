@@ -517,6 +517,9 @@ impl Records {
     pub(in crate::models) async fn attempt(request: RequestBuilder) -> Result<Self, AttemptError> {
         let started = tokio::time::Instant::now();
         let response = request.send().await;
+        if let Ok(response) = &response {
+            crate::models::dev::http_status(response.status().as_u16(), started.elapsed());
+        }
         tracing::debug!(
             request_ms = started.elapsed().as_millis(),
             "HTTP request to headers"

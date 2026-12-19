@@ -385,6 +385,7 @@ impl Codec for ResponsesCodec {
             }
             // Reasoning deltas are private. Replay completed reasoning items with calls.
             Some("response.output_item.done") if record["item"]["type"] == "reasoning" => {
+                crate::models::dev::public_summary(&record["item"]["summary"]);
                 let index = record
                     .get("output_index")
                     .and_then(Value::as_u64)
