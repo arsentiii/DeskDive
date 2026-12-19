@@ -27,6 +27,7 @@ pub(crate) struct Hud {
     pub(crate) pill: Option<CGRect>,
     pub(crate) pill_surface: Option<CGRect>,
     pub(crate) pill_ignoring: bool,
+    pub(crate) trusted_pill: bool,
     pub(crate) panel: Option<CGRect>,
 }
 
@@ -572,6 +573,7 @@ mod tests {
             pill: Some(CGRect::default()),
             pill_surface: Some(CGRect::default()),
             pill_ignoring: false,
+            trusted_pill: false,
         }));
         assert_eq!(state.snapshot(), None);
         let hud = Hud {
@@ -580,6 +582,7 @@ mod tests {
             pill: Some(CGRect::default()),
             pill_surface: Some(CGRect::default()),
             pill_ignoring: false,
+            trusted_pill: false,
         };
         state.publish(Some(hud));
         let shown = state.snapshot().unwrap();
@@ -595,6 +598,7 @@ mod tests {
             pill: None,
             pill_surface: None,
             pill_ignoring: false,
+            trusted_pill: false,
         }));
         assert!(state.post_capture_covered(before));
         state.publish(Some(Hud {
@@ -603,6 +607,7 @@ mod tests {
             pill: Some(CGRect::default()),
             pill_surface: Some(CGRect::default()),
             pill_ignoring: false,
+            trusted_pill: false,
         }));
         assert!(!state.post_capture_covered(before));
         state.publish(Some(hud));

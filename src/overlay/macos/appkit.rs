@@ -786,6 +786,9 @@ impl Windows {
         HUD.lock().unwrap().publish(Some(Hud {
             ids,
             pill: self.pill.interactive_cg(self.pointer.region),
+            trusted_pill: self.face == FaceKind::Trusted
+                && self.pill.ordered
+                && !self.pill.ignoring,
             // The event tap watches one pass-through surface at a time.
             // While over a clear sheet corner it must wake the main loop
             // on re-entry, even with no visible Pill in tray-only mode.

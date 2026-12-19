@@ -702,7 +702,7 @@ impl Owner {
                 }
                 return;
             }
-            InputKind::Key { key, pressed } if self.status.state == Reviewing => {
+            InputKind::Key { ref key, pressed } if self.status.state == Reviewing => {
                 match key.to_ascii_lowercase().as_str() {
                     "ctrl" | "control" | "control_l" | "control_r" => {
                         self.review_ctrl = pressed && self.job.is_none();
@@ -738,6 +738,14 @@ impl Owner {
             InputKind::Scroll { delta } => delta != 0,
         };
         if takeover && (running || self.status.state == Reviewing) {
+            if self.status.state == Reviewing {
+                self.report_error(match event.kind {
+                    InputKind::Button { .. } => "Confirmation cancelled. DeskDive detected a click outside the confirmation panel.",
+                    InputKind::Scroll { .. } => "Confirmation cancelled by scrolling.",
+                    InputKind::Key { .. } => "Confirmation cancelled by keyboard input.",
+                    InputKind::Motion { .. } => "Confirmation cancelled by pointer movement.",
+                });
+            }
             let _ = self.interrupt(Paused).await;
         }
     }

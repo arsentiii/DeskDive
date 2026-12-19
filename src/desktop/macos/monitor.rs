@@ -7,6 +7,24 @@ unsafe extern "C" {
     fn CFRunLoopRunInMode(mode: *const c_void, seconds: f64, once: u8) -> i32;
 }
 
+// This only classifies takeover. AppKit must still receive and authenticate
+// the physical click on the current decision before it can approve anything.
+fn button_on_overlay(state: &HudState, target: i64, recipient: i64, point: CGPoint) -> bool {
+    let Some(hud) = state.visible else {
+        return false;
+    };
+    let own_pid = i64::from(std::process::id());
+    if state.changing || (recipient > 0 && recipient != own_pid) {
+        return false;
+    }
+    let in_pill = hud.ids[1] != 0 && hud.pill.is_some_and(|area| area.contains(&point));
+    let in_panel = hud.ids[2] != 0 && hud.panel.is_some_and(|area| area.contains(&point));
+    // The annotated window ID can disagree with the recipient. Never
+    // override a nonzero mismatch on geometry alone.
+    filter::on_overlay(hud.ids, target, in_pill || in_panel)
+        || (recipient == own_pid && hud.trusted_pill && in_pill)
+}
+
 fn classify(event: &CGEvent, kind: Event, screens: &[Screen]) -> Option<InputEvent> {
     use Event::*;
     let source = if event.get_integer_value_field(Field::EVENT_SOURCE_USER_DATA) == marker() {
@@ -43,14 +61,9 @@ fn classify(event: &CGEvent, kind: Event, screens: &[Screen]) -> Option<InputEve
             let target = event.get_integer_value_field(
                 Field::MOUSE_EVENT_WINDOW_UNDER_MOUSE_POINTER_THAT_CAN_HANDLE_THIS_EVENT,
             );
-            let on_overlay = HUD.lock().unwrap().visible.is_some_and(|h| {
-                let inside = target == 0
-                    && [h.pill, h.panel]
-                        .into_iter()
-                        .flatten()
-                        .any(|p| p.contains(&event.location()));
-                filter::on_overlay(h.ids, target, inside)
-            });
+            let recipient = event.get_integer_value_field(Field::EVENT_TARGET_UNIX_PROCESS_ID);
+            let on_overlay =
+                button_on_overlay(&HUD.lock().unwrap(), target, recipient, event.location());
             InputKind::Button {
                 button,
                 pressed: matches!(kind, LeftMouseDown | RightMouseDown | OtherMouseDown),
@@ -166,6 +179,41 @@ pub(super) fn events(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn enter_review_window_mismatch_requires_our_recipient_and_a_live_trusted_hit() {
+        use core_graphics::display::CGSize;
+        let own = i64::from(std::process::id());
+        let pill = CGRect::new(&CGPoint::new(-800., 60.), &CGSize::new(300., 100.));
+        let inside = CGPoint::new(-580., 120.);
+        let outside = CGPoint::new(-480., 120.);
+        let hud = Hud {
+            ids: [1, 2, 0],
+            pill: Some(pill),
+            pill_surface: Some(pill),
+            pill_ignoring: false,
+            trusted_pill: true,
+            panel: None,
+        };
+        let mut state = HudState::default();
+        state.publish(Some(hud));
+        assert!(button_on_overlay(&state, 2, 0, inside));
+        assert!(button_on_overlay(&state, 0, 0, inside));
+        assert!(button_on_overlay(&state, 9, own, inside));
+        assert!(!button_on_overlay(&state, 9, 0, inside));
+        assert!(!button_on_overlay(&state, 9, own + 1, inside));
+        assert!(!button_on_overlay(&state, 0, own + 1, inside));
+        assert!(!button_on_overlay(&state, 9, own, outside));
+        state.begin_visibility_change();
+        assert!(!button_on_overlay(&state, 9, own, inside));
+        state.publish(Some(Hud {
+            trusted_pill: false,
+            ..hud
+        }));
+        assert!(!button_on_overlay(&state, 9, own, inside));
+        state.publish(None);
+        assert!(!button_on_overlay(&state, 9, own, inside));
+    }
 
     #[test]
     fn control_return_is_only_a_takeover_key_even_without_our_marker() {

@@ -256,7 +256,7 @@ impl Owner {
                 if !on_display(&pin, &after.monitors) {
                     return Ok(Gate::Block(crate::ui_copy::ERR_DRIFT_CANCELLED.into()));
                 }
-                let gate = gate::recheck(&before, &after);
+                let gate = gate::recheck(&before, &after, &pin.step);
                 if gate == Gate::Allow {
                     work.wait(work.overlay.present_hud(scene, context)).await?;
                 }
@@ -303,9 +303,17 @@ impl Owner {
                 return;
             }
             Ok(Gate::Block(reason)) => Ok(ResultMsg::Failed(reason)),
-            Ok(_) => Ok(ResultMsg::Failed("Review expired".into())),
+            Ok(_) if Instant::now() >= pending.prompt.deadline => Ok(ResultMsg::Failed(
+                "Confirmation expired. The action was cancelled.".into(),
+            )),
+            Ok(_) => Ok(ResultMsg::Failed(
+                "Confirmation is no longer valid. The action was cancelled.".into(),
+            )),
             Err(err) => Err(err),
         };
+        if let Ok(ResultMsg::Failed(reason)) = &result {
+            self.report_error(reason);
+        }
         let _ = self.interrupt(Paused).await;
         self.finish_review(approval, Some(reply), result);
     }

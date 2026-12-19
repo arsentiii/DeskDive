@@ -503,7 +503,7 @@ pub(super) fn details(update: &Update) -> std::sync::Arc<crate::overlay::ReviewD
 // display layout and image, allowing only small per-channel capture noise or
 // a strictly isolated vertical blinking text caret.
 // The human pointer can move independently of the target during confirmation.
-pub(super) fn recheck(before: &Observation, after: &Observation) -> Gate {
+pub(super) fn recheck(before: &Observation, after: &Observation, step: &ResolvedStep) -> Gate {
     const MAX_CHANNEL_DRIFT: u8 = 8;
     if before.bounds != after.bounds
         || before.monitors != after.monitors
@@ -516,6 +516,13 @@ pub(super) fn recheck(before: &Observation, after: &Observation) -> Gate {
         return Gate::Allow;
     }
     let (w, h) = before.frame.dimensions();
+    // A two-point insertion caret can cover four native pixels on Retina.
+    // Only a plain Enter review may use that allowance, never a shortcut.
+    let retina_enter = cfg!(target_os = "macos")
+        && (w, h) == (before.bounds.width, before.bounds.height)
+        && matches!(step, ResolvedStep::Key { chord }
+            if chord.len() == 1 && matches!(chord[0].to_ascii_lowercase().as_str(), "enter" | "return" | "kp_enter"));
+    let max_width = if retina_enter { 4 } else { 2 };
     let (mut left, mut top, mut right, mut bottom) = (w, h, 0, 0);
     let mut changed = 0u32;
     for row in 0..h {
@@ -530,12 +537,35 @@ pub(super) fn recheck(before: &Observation, after: &Observation) -> Gate {
             right = right.max(col + 1);
             top = top.min(row);
             bottom = bottom.max(row + 1);
-            if right - left > 2 || bottom - top > 48 {
+            if right - left > max_width || bottom - top > 48 {
                 return Gate::Block(crate::ui_copy::ERR_DRIFT_CANCELLED.into());
             }
         }
     }
-    if changed == 0 || (bottom - top >= 4 && changed == (right - left) * (bottom - top)) {
+    if changed == 0 {
+        return Gate::Allow;
+    }
+    let (width, height) = (right - left, bottom - top);
+    // The capture origin can be negative. Both corners must belong to
+    // the same 2x display, even when the primary display is also Retina.
+    let on_retina = || {
+        let bounds = before.bounds;
+        let (Some(x), Some(y), Some(end_x), Some(end_y)) = (
+            bounds.x.checked_add_unsigned(left),
+            bounds.y.checked_add_unsigned(top),
+            bounds.x.checked_add_unsigned(right - 1),
+            bounds.y.checked_add_unsigned(bottom - 1),
+        ) else {
+            return false;
+        };
+        before.monitors.iter().any(|m| {
+            m.scale_factor == 2.0 && m.bounds.contains(x, y) && m.bounds.contains(end_x, end_y)
+        })
+    };
+    if height >= 4
+        && changed == width * height
+        && (width <= 2 || (height >= 4 * width && on_retina()))
+    {
         Gate::Allow
     } else {
         Gate::Block(crate::ui_copy::ERR_DRIFT_CANCELLED.into())
@@ -563,21 +593,80 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn enter_review_allows_only_an_isolated_retina_caret_on_its_own_display() {
+        use crate::desktop::MonitorInfo;
+        let mut before = obs_with(image::RgbaImage::new(160, 60));
+        before.bounds.x = -80;
+        before.bounds.y = -10;
+        before.monitors = [(-80, 2.0), (0, 1.0)]
+            .into_iter()
+            .map(|(x, scale_factor)| MonitorInfo {
+                id: x.to_string(),
+                bounds: Rect {
+                    x,
+                    y: -10,
+                    width: 80,
+                    height: 60,
+                },
+                primary: x == 0,
+                scale_factor,
+                work_area: None,
+            })
+            .collect();
+        let blink = |x: u32, width: u32, height: u32| {
+            let mut after = before.clone();
+            let frame = Arc::make_mut(&mut after.frame);
+            for col in x..x + width {
+                for row in 5..5 + height {
+                    frame.get_pixel_mut(col, row).0[0] = 255;
+                }
+            }
+            after
+        };
+        let mut caret = blink(10, 4, 24);
+        let enter = ResolvedStep::Key {
+            chord: vec!["Enter".into()],
+        };
+        assert_eq!(recheck(&before, &caret, &enter), Gate::Allow);
+        for chord in [vec!["Delete".into()], vec!["Ctrl".into(), "Enter".into()]] {
+            assert!(matches!(
+                recheck(&before, &caret, &ResolvedStep::Key { chord }),
+                Gate::Block(_)
+            ));
+        }
+        for change in [
+            blink(90, 4, 24),
+            blink(78, 4, 24),
+            blink(10, 5, 24),
+            blink(10, 4, 4),
+            blink(10, 4, 49),
+        ] {
+            assert!(matches!(recheck(&before, &change, &enter), Gate::Block(_)));
+        }
+        Arc::make_mut(&mut caret.frame).get_pixel_mut(120, 5).0[1] = 255;
+        assert!(matches!(recheck(&before, &caret, &enter), Gate::Block(_)));
+    }
+
     #[test]
     fn recheck_ignores_isolated_vertical_caret_blink_but_blocks_other_edits() {
         let base = image::RgbaImage::from_pixel(64, 48, image::Rgba([10, 10, 10, 255]));
         let before = obs_with(base.clone());
+        let enter = ResolvedStep::Key {
+            chord: vec!["Enter".into()],
+        };
 
         let mut caret = base.clone();
         for y in 10..26 {
             caret.put_pixel(20, y, image::Rgba([240, 240, 240, 255]));
         }
-        assert_eq!(recheck(&before, &obs_with(caret)), Gate::Allow);
+        assert_eq!(recheck(&before, &obs_with(caret), &enter), Gate::Allow);
 
         let mut dot = base.clone();
         dot.put_pixel(20, 10, image::Rgba([240, 240, 240, 255]));
         assert!(matches!(
-            recheck(&before, &obs_with(dot)),
+            recheck(&before, &obs_with(dot), &enter),
             Gate::Block(reason) if reason == crate::ui_copy::ERR_DRIFT_CANCELLED
         ));
 
@@ -588,7 +677,7 @@ mod tests {
             }
         }
         assert!(matches!(
-            recheck(&before, &obs_with(wide)),
+            recheck(&before, &obs_with(wide), &enter),
             Gate::Block(reason) if reason == crate::ui_copy::ERR_DRIFT_CANCELLED
         ));
     }

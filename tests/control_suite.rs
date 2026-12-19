@@ -618,6 +618,80 @@ async fn review_frees_the_pointer_before_showing_the_prompt_and_requires_the_mat
 }
 
 #[tokio::test]
+async fn enter_review_needs_a_matching_confirmation_even_after_an_overlay_click() {
+    let io = Arc::new(Harness::default());
+    let control = io.start().await;
+    let chord = vec!["Enter".to_string()];
+    let id = review(
+        &control,
+        Update::Ready(Action::Key {
+            chord: chord.clone(),
+        }),
+    )
+    .await;
+    io.physical(InputKind::Motion {
+        dx: 260.,
+        dy: -380.,
+    });
+    io.physical(InputKind::Button {
+        button: MouseButton::Left,
+        pressed: true,
+        on_overlay: true,
+    });
+    io.confirm(id + 1);
+    assert_eq!(control.status().await.unwrap().review_id, Some(id));
+    assert!(io.applied.lock().unwrap().is_empty());
+    assert!(matches!(
+        click_confirm(&io, &control, id).await.unwrap(),
+        ResultMsg::Executed { .. }
+    ));
+    io.confirm(id);
+    assert_eq!(control.status().await.unwrap().review_id, None);
+    assert_eq!(*io.applied.lock().unwrap(), [(2, Primitive::Key { chord })]);
+}
+
+#[tokio::test]
+async fn enter_review_reports_why_the_session_paused_without_sending_a_key() {
+    for takeover in [false, true] {
+        let io = Arc::new(Harness::default());
+        let control = io.start().await;
+        let id = review(
+            &control,
+            Update::Ready(Action::Key {
+                chord: vec!["Enter".into()],
+            }),
+        )
+        .await;
+        let mut events = control.events().await.unwrap();
+        let reason = if takeover {
+            io.physical(InputKind::Button {
+                button: MouseButton::Left,
+                pressed: true,
+                on_overlay: false,
+            });
+            "outside the confirmation"
+        } else {
+            io.pixel.store(255, Ordering::Relaxed);
+            assert_eq!(
+                click_confirm(&io, &control, id).await.unwrap(),
+                ResultMsg::Failed(ERR_DRIFT_CANCELLED.into())
+            );
+            ERR_DRIFT_CANCELLED
+        };
+        until_state(&control, SessionState::Paused).await;
+        let mut errors = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            if let SessionEvent::Error(message) = event {
+                errors.push(message);
+            }
+        }
+        assert!(errors.iter().any(|msg| msg.contains(reason)), "{errors:?}");
+        assert!(io.applied.lock().unwrap().is_empty());
+        assert_eq!(control.status().await.unwrap().review_id, None);
+    }
+}
+
+#[tokio::test]
 async fn changing_the_focus_or_target_pixels_blocks_confirm_and_discards_the_proposal() {
     for focus_changed in [true, false] {
         let io = Arc::new(Harness::default());
