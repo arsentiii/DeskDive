@@ -1567,6 +1567,17 @@ async fn standalone_remember_persists_and_exits_at_eof() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn run_text_prompt_without_a_display_waits_for_the_reply_at_eof() {
+    run_text_prompt(false).await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn run_dev_keeps_trace_on_stderr_and_reply_on_stdout() {
+    run_text_prompt(true).await;
+}
+
+#[cfg(target_os = "linux")]
+async fn run_text_prompt(dev: bool) {
     use std::{process::Stdio, time::Duration};
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1629,6 +1640,7 @@ endpoint = "http://{}/v1"
             "--config",
         ])
         .arg(file)
+        .args(dev.then_some("--dev"))
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("DESKDIVE_SESSION")
@@ -1645,11 +1657,16 @@ endpoint = "http://{}/v1"
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    server.await.unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(stderr.contains("[dev +"), dev, "{stderr}");
+    if dev {
+        assert!(stderr.contains("reply I am ready."), "{stderr}");
+    }
     assert_eq!(
         String::from_utf8(output.stdout).unwrap().trim(),
         "I am ready."
     );
+    server.await.unwrap();
 }
 
 #[test]

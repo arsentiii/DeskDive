@@ -48,15 +48,20 @@ can still lead to a failed desktop action.
 [dev +955ms] result c1 {"reason":"Text entry blocked (UnknownFocus)","status":"failed"}
 ```
 
-Frame events show IDs and dimensions. HTTP requests show model, image count,
-retry status and time to response headers. Responses providers may also send
-a public summary. DeskDive omits raw images, audio, headers and private reasoning.
+Frame events show IDs and dimensions. HTTP traces show status and time to
+response headers. They also show the model, image count and retry flag except
+for Aggregate HTTP, which omits the request line. WebSocket traces show
+normalized events without HTTP status or timing. Only the Responses API
+can add public summaries.
+
+DeskDive omits raw images, audio, headers and private reasoning.
 It masks common credential patterns and limits each preview to 2,048 characters.
 Prompts, action arguments and replies can still contain sensitive information.
 Review terminal output before sharing it. DeskDive creates no extra trace file.
 
-This flag applies to the local model. If a resident daemon owns the session,
-stop it before starting a traced run. Local shortcuts can skip the model entirely.
+The flag traces the standalone Brain, which can use a local or remote provider.
+If a resident daemon owns the session, stop it before starting a traced run.
+Local shortcuts can skip the model entirely.
 
 ### Common CLI examples
 

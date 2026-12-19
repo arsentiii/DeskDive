@@ -278,7 +278,7 @@ async fn launch(
     let (mut models, runtime) = bind_runtime(&app, &store, ledger.clone())?;
     if matches!(command, Command::Run { dev: true, .. }) {
         eprintln!(
-            "[dev] Local model trace enabled. Prompts, actions and replies may contain sensitive text."
+            "[dev] Standalone Brain trace enabled. Prompts, actions and replies may contain sensitive text."
         );
         if let Some(effort) = app
             .providers

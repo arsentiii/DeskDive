@@ -476,6 +476,7 @@ async fn attached_clients_share_the_resident_session_even_headless() {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_deskdive"));
         cmd.args(args)
             .env("HOME", dir.path())
+            .env_remove("DESKDIVE_SESSION")
             .env_remove("DISPLAY")
             .env_remove("WAYLAND_DISPLAY")
             .stdin(Stdio::piped())
@@ -493,9 +494,19 @@ async fn attached_clients_share_the_resident_session_even_headless() {
         response["result"]["structuredContent"]["session_id"],
         server.control().status().await.unwrap().session_id
     );
-    let mut run = client(&["run", "--headless", "--text-only", "--prompt", "say hello"])
-        .spawn()
+    let args = ["run", "--headless", "--text-only", "--prompt", "say hello"];
+    let dev = tokio::time::timeout(Duration::from_secs(5), client(&args).arg("--dev").output())
+        .await
+        .unwrap()
         .unwrap();
+    assert!(!dev.status.success() && dev.stdout.is_empty(), "{dev:?}");
+    assert!(
+        String::from_utf8_lossy(&dev.stderr).contains("Stop it before using run --dev"),
+        "{dev:?}"
+    );
+    assert!(io.brains.lock().unwrap().is_empty());
+
+    let mut run = client(&args).spawn().unwrap();
     drop(run.stdin.take());
     tokio::time::timeout(Duration::from_secs(5), async {
         while io.brains.lock().unwrap().is_empty() {
