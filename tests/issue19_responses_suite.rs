@@ -634,6 +634,10 @@ async fn tool_calls_are_ordered_reconciled_once_and_followed_by_the_latest_scree
         for (item, id) in input[5..7].iter().zip(["a", "b"]) {
             assert_eq!(item["type"], "function_call_output");
             assert_eq!(item["call_id"], id);
+            assert!(
+                item.get("content").is_none(),
+                "unexpected content in {item}"
+            );
             assert_eq!(
                 serde_json::from_str::<Value>(item["output"].as_str().unwrap()).unwrap(),
                 json!({"status":"failed","reason":"try again"})

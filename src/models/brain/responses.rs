@@ -291,7 +291,8 @@ impl Codec for ResponsesCodec {
         detail: &str,
     ) -> Result<(), ModelError> {
         let image = json!({"type":"input_image","detail":detail,"image_url":format!("data:image/jpeg;base64,{data}")});
-        if let Some(parts) = turn.last_mut().and_then(|m| m["content"].as_array_mut()) {
+        // Mutable indexing would insert "content": null into a function_call_output.
+        if let Some(Value::Array(parts)) = turn.last_mut().and_then(|m| m.get_mut("content")) {
             parts.push(image);
         } else {
             turn.push(json!({"type":"message","role":"user","content":[image]}));
