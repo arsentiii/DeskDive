@@ -16,6 +16,27 @@ def rejection(status, delay="0"):
     return bridge.InvalidStatus(Response(status, "test", headers))
 
 
+class LiveVideoTests(unittest.IsolatedAsyncioTestCase):
+    async def test_silent_clock(self):
+        clock = [0]
+        packets = []
+
+        async def send(data):
+            packets.append(data)
+            if len(packets) == 3:
+                raise asyncio.CancelledError()
+
+        with self.assertRaises(asyncio.CancelledError):
+            await bridge.silence_clock(SimpleNamespace(send=send), clock)
+        self.assertEqual(packets, [bytes(641)] * 3)
+        self.assertEqual(clock, [640])
+
+    async def test_requires_text_only(self):
+        with patch.object(bridge, "note"), patch.object(bridge, "serve") as serve:
+            self.assertEqual(await bridge.main(["run", "--live-video"]), 2)
+            serve.assert_not_called()
+
+
 class RetryTests(unittest.IsolatedAsyncioTestCase):
     async def check_attempts(self, events, expected, stopped=False):
         delays = []

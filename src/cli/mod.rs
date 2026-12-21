@@ -144,6 +144,9 @@ pub enum Command {
         /// Disable microphone input and audio playback.
         #[arg(long)]
         text_only: bool,
+        /// Stream desktop video during active text turns via the MOSS bridge.
+        #[arg(long, requires = "text_only")]
+        live_video: bool,
         /// Hide the HUD. With no display, only conversation is available.
         #[arg(long)]
         headless: bool,

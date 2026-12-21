@@ -439,12 +439,26 @@ impl Dialogue {
     fn enqueue(&mut self, input: BrainInput, latest: Option<&Observation>, revision: u64) {
         self.pending_feedback.push_back(input);
         if let Some(observation) = latest {
-            self.frames.offer(observation, revision);
-            self.pending_feedback.push_back(BrainInput::Observation {
-                observation: observation.clone(),
-                scene_revision: revision,
-            });
+            self.enqueue_frame(observation, revision);
+        } else {
+            self.flush_input();
         }
+    }
+
+    pub(super) fn accepts_video(&self) -> bool {
+        !self.dormant
+            && self.connected()
+            && self.finishing == 0
+            && self.idle()
+            && self.epoch.is_some()
+    }
+
+    pub(super) fn enqueue_frame(&mut self, observation: &Observation, revision: u64) {
+        self.frames.offer(observation, revision);
+        self.pending_feedback.push_back(BrainInput::Observation {
+            observation: observation.clone(),
+            scene_revision: revision,
+        });
         self.flush_input();
     }
 

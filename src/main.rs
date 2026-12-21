@@ -283,7 +283,17 @@ async fn launch(
         });
     }
     let ledger = Arc::new(JsonlLedger::new(root.join("telemetry"))?);
-    let (models, runtime, decision) = bind_runtime(&app, &store, ledger.clone())?;
+    let (models, mut runtime, decision) = bind_runtime(&app, &store, ledger.clone())?;
+    runtime.live_video = matches!(
+        command,
+        Command::Run {
+            live_video: true,
+            ..
+        }
+    );
+    if runtime.live_video && !desktop.capabilities().capture {
+        return Err("Live video requires desktop capture".into());
+    }
     let headless = match command {
         Command::Mcp { headless, .. } => *headless || !desktop.capabilities().capture,
         Command::Run { headless, .. } => *headless,
@@ -1031,6 +1041,31 @@ async fn execute(mut cli: Cli) -> Result<(), Error> {
     } else {
         IpcHost::attach(Arc::new(LocalIpcClient::connect_default())).await?
     };
+    if matches!(
+        command,
+        Command::Run {
+            live_video: true,
+            ..
+        }
+    ) {
+        if attached.is_some() {
+            return Err(
+                "Live video requires a standalone session. Stop the resident daemon first.".into(),
+            );
+        }
+        if app.routing.brain.provider() != "moss"
+            || !app.providers.get("moss").is_some_and(|p| {
+                p.model.as_deref() == Some("moss-live-1.1")
+                    && p.api_key_env.as_deref() == Some("DESKDIVE_MOSS_BRIDGE")
+                    && p.endpoint
+                        .as_deref()
+                        .is_some_and(|url| url.starts_with("ws://127.0.0.1:"))
+            })
+            || std::env::var("DESKDIVE_MOSS_LIVE_VIDEO").as_deref() != Ok("1")
+        {
+            return Err("Use scripts/moss_live_bridge.py run --text-only --live-video".into());
+        }
+    }
     if let Some(host) = &attached
         && !matches!(command, Command::Bench { .. })
     {
@@ -1295,6 +1330,7 @@ mod tests {
         let run = Command::Run {
             prompt: None,
             text_only: false,
+            live_video: false,
             headless: false,
         };
         let bench = Command::Bench {

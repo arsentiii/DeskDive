@@ -334,7 +334,10 @@ impl Live {
             }
         };
         let mut connection = self.connect(brain, &prefix, true).await?;
+        let live_video = std::env::var("DESKDIVE_MOSS_LIVE_VIDEO").as_deref() == Ok("1")
+            && std::env::var_os("DESKDIVE_MOSS_BRIDGE").is_some();
         let mut session = Session {
+            live_video,
             folded: SessionMemory::from_summary(&prefix.summary),
             prefixes: self.prefixes.clone(),
             audio_policy: connection.wire.audio_policy(),
@@ -354,6 +357,11 @@ impl Live {
         let mut open = true;
         let mut ready_frame: Option<EncodedFrame> = None;
         let mut next_frame = Instant::now();
+        let frame_interval = if live_video {
+            Duration::from_millis(200)
+        } else {
+            Duration::from_secs(1)
+        };
         'session: loop {
             // A readable call still belongs to the last transmitted frame, and
             // an already-readable cancellation must settle before a queued local
@@ -426,7 +434,7 @@ impl Live {
                     if session.images >= IMAGE_BUDGET {
                         session.request_rotation(EpochRotationReason::ImageBudget);
                     }
-                    next_frame = Instant::now() + Duration::from_secs(1);
+                    next_frame = Instant::now() + frame_interval;
                     session.scene.observation_id = Some(id);
                     session.scene.revision = revision;
                     // An ambient video frame on its own does not start a response.
@@ -674,6 +682,7 @@ impl Speech for Live {
 
 #[derive(Default)]
 struct Session {
+    live_video: bool,
     audio_policy: AudioPolicy,
     blocks: bool,
     epoch: Option<PromptEpoch>,
@@ -785,7 +794,8 @@ impl Session {
     fn admit_latest(&mut self, edge: u32) {
         if let Some((observation, revision)) = self.latest.take() {
             let decision = self.gate.observe(&observation);
-            let skip = !decision.send_frame
+            let skip = !self.live_video
+                && !decision.send_frame
                 && decision.reason == FrameReason::Unchanged
                 && self.gate.last_sent_observation_id().is_some()
                 && self.scene.revision == revision;

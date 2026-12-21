@@ -36,6 +36,7 @@ type MemoryReloadTask = (
 );
 
 enum Completion {
+    LiveFrame(Result<(), ControlError>),
     Prompt(
         ProposalOrigin,
         Option<Reply<()>>,
@@ -293,6 +294,8 @@ impl Owner {
         let mut watch_tray = self.runtime.tray.is_some();
         self.overlay.set_motion_trail(self.config.motion_trail);
         let mut state = self.status.state;
+        let mut video_tick = tokio::time::interval(Duration::from_millis(200));
+        video_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             // Arm before testing idle so the last read cannot fall between
             // the idle check and registration of the receiver wakeup.
@@ -313,6 +316,13 @@ impl Owner {
             let has_pending = self.pending.is_some();
             let can_request = self.job.is_none();
             let has_work = self.has_work();
+            let capture_video = self.runtime.live_video
+                && self.status.state == Running
+                && can_request
+                && !has_pending
+                && self.active_command.is_none()
+                && self.block.is_none()
+                && self.dialogue.as_ref().is_some_and(|brain| !brain.dormant);
             tokio::select! {
                 biased;
                 _ = async { tokio::time::sleep_until(deadline.unwrap()).await }, if deadline.is_some() => {
@@ -432,6 +442,24 @@ impl Owner {
                     // Release the reservation before the sole producer drains feedback first.
                     drop(permit);
                     self.dialogue.as_mut().unwrap().flush_input();
+                }
+                _ = video_tick.tick(), if capture_video => {
+                    // Consumption of a frame alone need not wake the owner. Check
+                    // backpressure on the tick, never when arming the timer.
+                    if !self.dialogue.as_ref().is_some_and(|brain| {
+                        brain.accepts_video() && self.last.as_ref().is_some_and(|frame| {
+                            brain.frames.visible_id(frame.observation_id, self.status.scene_revision).is_some()
+                        })
+                    }) {
+                        continue;
+                    }
+                    // Use the same cancellable capture job and overlay exclusion as a prompt.
+                    let mut work = self.work();
+                    let request = self.config.capture.clone();
+                    self.job = Some(Box::pin(async move {
+                        let result = work.capture(request).await.map(|_| ());
+                        (work, Completion::LiveFrame(result))
+                    }));
                 }
                 request = requests.recv(), if can_request => match request {
                     Some(Request::Submit(queued_at, owner, envelope, update, reply)) => {
@@ -1020,6 +1048,12 @@ impl Owner {
                     result => result,
                 };
                 self.finish_step(reply, approval, result);
+            }
+            Completion::LiveFrame(Err(error)) => self.pause_with_error(error).await,
+            Completion::LiveFrame(Ok(())) => {
+                if let (Some(brain), Some(frame)) = (&mut self.dialogue, &self.last) {
+                    brain.enqueue_frame(frame, self.status.scene_revision);
+                }
             }
             Completion::Observed(reply, result) => {
                 let _ = reply.send(result);

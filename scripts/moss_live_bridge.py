@@ -92,7 +92,17 @@ async def open_moss(local, auth):
             pass
 
 
-async def bridge(local, token, voice):
+async def silence_clock(moss, clock):
+    # The tagged video timestamps count 16 kHz PCM samples. Never open a mic.
+    start = time.monotonic()
+    while True:
+        await moss.send(bytes(641))  # tag 0 plus 20 ms of zeroed PCM16
+        clock[0] += 320
+        await asyncio.sleep(max(0, start + clock[0] / 16000 - time.monotonic()))
+
+
+async def bridge(local, token, voice, live_video=False):
+    video = voice or live_video
     if not hmac.compare_digest(local.request.headers.get("x-goog-api-key", ""), token):
         await local.close(1008)
         return
@@ -161,7 +171,7 @@ async def bridge(local, token, voice):
                 "session.update", session={"tools": tools, "instructions": instructions}
             )
             await expect("session.updated")
-            if voice:
+            if video:
                 await send("media.mode", binary_protocol="tagged-v1")
             await send(
                 "media.configure",
@@ -178,12 +188,12 @@ async def bridge(local, token, voice):
                             "interval_ms": 250,
                         }
                     }
-                    if voice
+                    if video
                     else {}
                 ),
             )
             cfg = await expect("media.configured")
-            if voice:
+            if video:
                 stream = cfg["video"]["stream"]
                 if stream["codec"] != "vp8" or stream["max_long_side"] < 960:
                     raise ValueError()
@@ -193,30 +203,32 @@ async def bridge(local, token, voice):
             pending = set()
             seen = set()
             latest = None
-            samples = 0
+            clock = [0]
             video_started = False
             queued = asyncio.Queue(maxsize=8)
             ack = asyncio.Event()
             image_event = asyncio.Event()
 
             async def input_loop():
-                nonlocal latest, samples, video_started
+                nonlocal latest, video_started
                 async for m in local:
                     obj = json.loads(m)
                     item = obj.get("realtimeInput", {})
                     if "video" in item:
                         latest = item["video"]["data"]
-                        image_event.set()
-                        if voice:
+                        if video:
                             frame = await asyncio.to_thread(encode, latest)
                             if not video_started:
                                 await send("video.state", source="screen", enabled=True)
                                 video_started = True
-                            await moss.send(struct.pack("<BQB", 6, samples, 1) + frame)
+                            await moss.send(struct.pack("<BQB", 6, clock[0], 1) + frame)
+                            if live_video and os.getenv("DESKDIVE_MOSS_TRACE"):
+                                note(f"VP8 t={clock[0] / 16000:.2f}s")
+                        image_event.set()
                     if "audio" in item and voice:
                         pcm = base64.b64decode(item["audio"]["data"])
                         await moss.send(b"\x00" + pcm)
-                        samples += len(pcm) // 2
+                        clock[0] += len(pcm) // 2
                     if "text" in item:
                         await queued.put(("text", item["text"]))
                     for call in obj.get("toolResponse", {}).get(
@@ -272,7 +284,11 @@ async def bridge(local, token, voice):
                         await send(
                             "response.create",
                             response={
-                                "instructions": "先简短回答用户问题，若用户明确要求操作，先说出将执行的动作再调用对应桌面工具。"
+                                "instructions": (
+                                    "根据最新画面回答上一条用户消息。若明确要求操作且目标可见，立即调用对应桌面工具，不要仅口头描述动作。未看到目标则说明情况。"
+                                    if live_video else
+                                    "先简短回答用户问题，若用户明确要求操作，先说出将执行的动作再调用对应桌面工具。"
+                                )
                             },
                         )
                     elif not pending:
@@ -359,6 +375,8 @@ async def bridge(local, token, voice):
             tasks = [
                 asyncio.create_task(f()) for f in (input_loop, prompts, output_loop)
             ]
+            if live_video:
+                tasks.append(asyncio.create_task(silence_clock(moss, clock)))
             try:
                 finished, _ = await asyncio.wait(
                     tasks, return_when=asyncio.FIRST_COMPLETED
@@ -389,9 +407,13 @@ async def bridge(local, token, voice):
 
 async def main(args):
     token = secrets.token_hex(32)
+    live_video = "--live-video" in args
+    if live_video and ("--text-only" not in args or "run" not in args):
+        note("请使用 run --text-only --live-video")
+        return 2
     voice = "--text-only" not in args and "doctor" not in args
     async with serve(
-        lambda ws: bridge(ws, token, voice),
+        lambda ws: bridge(ws, token, voice, live_video),
         "127.0.0.1",
         0,
         origins=[None],
@@ -414,12 +436,17 @@ verify = "os"
 ''')
             env = dict(os.environ, DESKDIVE_MOSS_BRIDGE=token)
             env.pop("MOSS_API_KEY", None)
+            env.pop("DESKDIVE_MOSS_LIVE_VIDEO", None)
+            if live_video:
+                env["DESKDIVE_MOSS_LIVE_VIDEO"] = "1"
             for name in ("no_proxy", "NO_PROXY"):
                 env[name] = (env.get(name, "") + ",127.0.0.1,localhost").strip(",")
             if "run" in args:
                 note(
                     "moss-live-1.1 · "
-                    + ("空闲时可打字或说话，运行中按键会暂停。语音、文字和桌面画面" if voice else "文字和桌面画面")
+                    + ("麦克风和播放已关闭。文字和任务期间的桌面视频" if live_video
+                       else "空闲时可打字或说话，运行中按键会暂停。语音、文字和桌面画面" if voice
+                       else "文字和桌面画面")
                     + "将发送给 MOSS。使用 quit 退出。"
                 )
             child = await asyncio.create_subprocess_exec(

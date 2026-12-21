@@ -557,6 +557,7 @@ pub struct ControlRuntime {
     pub telemetry: Option<(Arc<dyn crate::telemetry::TelemetrySink>, String, String)>,
     pub tray: Option<Arc<dyn crate::tray::TrayHost>>,
     pub handle_panel_locally: bool,
+    pub live_video: bool,
 }
 
 /// Clones address the same owner. Only start_control creates a session.

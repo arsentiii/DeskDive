@@ -99,3 +99,24 @@ get up to three retries after 2, 4 and 8 seconds. A longer Retry-After takes
 precedence up to 20 seconds. A longer server delay stops retries. Closing
 the local connection cancels backoff. Established sessions and tool calls
 are never replayed by the bridge.
+
+### Live video with typed commands
+
+After rebuilding the native executable, start the bridge with both flags.
+
+```sh
+uv run --no-project --with 'websockets>=15,<17' python scripts/moss_live_bridge.py run --text-only --live-video
+```
+
+With the MOSS launcher installed, use `deskdive run --text-only --live-video`.
+The bridge requires a standalone session. It sends the initial screenshot
+with the prompt, then streams VP8 over WSS during active model turns. Capture
+targets five frames per second. The controller skips ticks during desktop
+work, confirmation, or outstanding frame delivery. It stops sampling when
+idle or paused. Typing while running still triggers physical takeover.
+
+There is no microphone capture or local sound playback. The bridge generates
+zero-valued PCM to keep the 16 kHz media clock advancing and ignores returned
+audio. It displays the model's transcript. A spoken or written promise to act
+does not establish that the model called a tool. Use DESKDIVE_MOSS_TRACE=1
+to inspect video timestamps and event names during a test.

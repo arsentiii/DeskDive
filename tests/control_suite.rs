@@ -110,6 +110,77 @@ fn duplex_harness() -> Arc<Harness> {
     })
 }
 
+#[tokio::test]
+async fn live_video_feeds_fresh_frames_only_during_active_turns() {
+    use deskdive::models::{ConnectionId, brain::history::EpochId};
+    let io = Arc::new(Harness::default());
+    let control = ControlHandle::start_with_runtime(
+        config(),
+        io.clone(),
+        io.clone(),
+        None,
+        ModelBundle {
+            decider: Arc::new(NoopDecider),
+            speech: io.clone(),
+            brain: io.clone(),
+            motor: io.clone(),
+            verify: io.clone(),
+            capabilities: io.capabilities,
+        },
+        ControlRuntime {
+            live_video: true,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    control.command("describe the screen".into()).await.unwrap();
+    until_inputs(&io, 2).await;
+    let (_, brain) = io.brains.lock().unwrap()[0].clone();
+    brain
+        .unbounded_send(BrainEvent::EpochStarted {
+            connection_id: ConnectionId(1),
+            prompt_epoch: EpochId(1),
+        })
+        .unwrap();
+    // The owner must not replace an unacknowledged frame.
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert_eq!(io.brain_inputs.lock().unwrap().len(), 2);
+    for count in 2..=3 {
+        let id = control.status().await.unwrap().observation_id.unwrap();
+        brain
+            .unbounded_send(BrainEvent::FrameDelivery {
+                epoch: deskdive::models::brain::PromptEpoch {
+                    connection_id: ConnectionId(1),
+                    prompt_epoch: EpochId(1),
+                },
+                delivery: deskdive::frame::FrameDelivery::Sent(id),
+            })
+            .unwrap();
+        until_inputs(&io, count + 1).await;
+    }
+    io.physical(key("a"));
+    until_state(&control, SessionState::Paused).await;
+    let ids = || {
+        io.brain_inputs
+            .lock()
+            .unwrap()
+            .iter()
+            .skip(1)
+            .map(|input| {
+                let BrainInput::Observation { observation, .. } = input else {
+                    panic!("expected video only")
+                };
+                observation.observation_id
+            })
+            .collect::<Vec<_>>()
+    };
+    let paused = ids();
+    assert!(paused.windows(2).all(|pair| pair[0] != pair[1]));
+    tokio::time::sleep(Duration::from_millis(450)).await;
+    assert_eq!(ids(), paused);
+}
+
 async fn dormant_control() -> (Arc<Harness>, ControlHandle) {
     use deskdive::models::{ConnectionId, brain::history::EpochId};
     let io = duplex_harness();
