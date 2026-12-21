@@ -66,3 +66,36 @@ utterance or the text request to the tool call, not first-token latency.
 
 See the [scenario guide](https://platform.moss.cn/docs/scenarios/moss-live/)
 and [WebSocket reference](https://platform.moss.cn/docs/reference/moss-live/).
+
+## Experimental desktop bridge (macOS)
+
+Unlike the synthetic probe, this optional script runs the actual DeskDive
+controller. It sends instructions, desktop images, tool results and, in voice
+mode, microphone audio to MOSS Live 1.1. Desktop actions are possible. Use a
+test desktop and the private key file described above. The bridge requires
+the file even if MOSS_API_KEY is set. The normal DeskDive install is unchanged.
+
+Build with the default Cargo target directory. Use Python 3.11+ and install
+FFmpeg with libvpx on PATH. Run the offline retry tests before trying either
+interactive command.
+
+```sh
+cargo build --release --locked --bin deskdive
+uv run --no-project --with 'websockets>=15,<17' python scripts/test_moss_live_bridge.py
+uv run --no-project --with 'websockets>=15,<17' python scripts/moss_live_bridge.py run --text-only
+uv run --no-project --with 'websockets>=15,<17' python scripts/moss_live_bridge.py run
+```
+
+The bridge uses DeskDive's Gemini Live wire format on authenticated loopback
+and connects upstream to MOSS via WSS. Frames follow DeskDive observations.
+There is no independent continuous screen recorder. The temporary configuration
+uses direct tool calls and OS verification. Existing takeover and confirmation
+rules still apply. Type when idle and press Return. During active control a
+physical key can pause the session before the terminal submits the line.
+Use `/resume` after a pause. Prefer `--text-only` for keyboard-driven sessions.
+
+Failed upgrades with HTTP 429, 502, 503 or 504, connection errors and timeouts
+get up to three retries after 2, 4 and 8 seconds. A longer Retry-After takes
+precedence up to 20 seconds. A longer server delay stops retries. Closing
+the local connection cancels backoff. Established sessions and tool calls
+are never replayed by the bridge.
