@@ -1,0 +1,68 @@
+# MOSS Live screen probe
+
+This standalone experiment checks whether MOSS Live can remember a temporary
+notification and locate a named GUI button in the same call. It has no desktop
+permissions or actuator. It does not change DeskDive routing or implement a
+production adapter.
+
+Use Python 3.11+, uv, and FFmpeg with libvpx. The optional synthesized questions
+use macOS `say` with the Tingting voice. Run from the repository root. Each run
+requires a new output directory. The first invocation of uv may fetch the
+Python packages declared in the script.
+
+## Offline
+
+```sh
+uv run scripts/moss_live_p0.py --out target/moss/example
+uv run --no-project --with 'pillow>=11,<13' --with 'websockets>=15,<17' python scripts/test_moss_live_p0.py
+```
+
+The output includes a VP8 clip in an IVF container, the transient and final
+screens as PNGs, and result.json with the ground truth and clip checksum.
+The test suite decodes the clip to verify the flash window, checks the wire
+header and coordinate scoring, and verifies that offline mode does not access
+credentials or open a model connection.
+
+## Opt-in live run
+
+Set MOSS_API_KEY in the environment or provide a private, single-line
+`~/.config/deskdive/moss-p0.key` file (mode 600). Live calls may incur charges.
+Only the synthetic fixture, task instructions, tool schema and generated
+audio (silence or synthesized speech) leave the machine. No microphone, camera
+or real screen data is used. Do not commit result files.
+
+```sh
+uv run scripts/moss_live_p0.py --live --voice --seed 149 --out target/moss/onset
+uv run scripts/moss_live_p0.py --live --voice-after --seed 149 --out target/moss/late
+uv run scripts/moss_live_p0.py --live --seed 149 --out target/moss/text
+uv run scripts/moss_live_p0.py --live --voice --seed 152 --small --flash-frames 3 --out target/moss/small
+```
+
+Each run opens a fresh MOSS-Live-1.1 WebSocket. The client negotiates VP8,
+sends the screen as tagged binary frames at 5 fps, and requests a 250 ms
+server sampling interval. It sends 16 kHz mono PCM in 20 ms chunks. Playback
+acknowledgment is server-managed. The probe counts incoming audio bytes and
+records transcript snapshots. Once the first report arrives it closes the
+session without executing the tool or waiting for a complete spoken answer.
+
+The temporary code appears one second into the stream. The default flash
+lasts two seconds. The last static second repeats until the response or
+timeout. In voice mode the question starts at flash onset. Both voice-after
+and text start after the clip. Text uses conversation.item.create followed
+by response.create. The different turn triggers and question durations
+make these exploratory comparisons, not a controlled modality benchmark.
+
+## Interpretation
+
+The prompt names a button but omits the digits, document number and geometry.
+The report_screen tool returns those predictions. The script maps normalized
+coordinates to pixel centers using width minus one and height minus one, then
+checks the inclusive button bounding rectangle. A hit measures geometric
+accuracy only. It does not prove that a desktop click would be delivered.
+Check code_match, document_match and hit separately. A spoken response without
+a report is no_report, even if the transcript is correct. A transport failure
+is not a model miss. after_prompt_ms is measured from the end of the scheduled
+utterance or the text request to the tool call, not first-token latency.
+
+See the [scenario guide](https://platform.moss.cn/docs/scenarios/moss-live/)
+and [WebSocket reference](https://platform.moss.cn/docs/reference/moss-live/).
