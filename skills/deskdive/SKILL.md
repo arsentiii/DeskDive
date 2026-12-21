@@ -70,7 +70,7 @@ If any check fails, review the single-line `fix` guidance in that entry with the
 
 ## 3. Connect DeskDive to a coding agent (non-destructive)
 
-Always ask the user for confirmation and show the planned configuration entry before running `deskdive connect <host>` or modifying any host configuration file (`.mcp.json`, `.cursor/mcp.json`, `~/.codex/config.toml`, or OpenCode config).
+Always ask the user for confirmation and show the planned configuration entry before running `deskdive connect <host>` or modifying any host configuration file (`.mcp.json`, `.cursor/mcp.json`, `~/.gemini/config/mcp_config.json`, `~/.codex/config.toml`, or OpenCode config).
 
 When the user wants to review the configuration first or apply it manually, print the read-only stdio snippet:
 
@@ -81,12 +81,12 @@ deskdive mcp --print-config
 After user confirmation, run the built-in `connect` command so DeskDive writes only its own entry:
 
 ```sh
-deskdive connect claude-code   # or: codex | opencode | cursor
+deskdive connect claude-code   # or: codex | opencode | cursor | antigravity
 ```
 
 Manual config targets:
 - **OpenCode**: add the printed `deskdive` block under `"mcp": { "servers": ... }`
-- **Claude Code (`.mcp.json`) / Cursor (`.cursor/mcp.json`)**: `"mcpServers": { "deskdive": { "command": "<printed_binary_path>", "args": ["mcp"] } }`
+- **Claude Code (`.mcp.json`) / Cursor (`.cursor/mcp.json`) / Antigravity (`~/.gemini/config/mcp_config.json`)**: `"mcpServers": { "deskdive": { "command": "<printed_binary_path>", "args": ["mcp"] } }`
 - **Codex (`~/.codex/config.toml`)**: `[mcp_servers.deskdive]` with `command = "<printed_binary_path>"` and `args = ["mcp"]`
 
 To remove the registration later: `deskdive disconnect <host>`.
