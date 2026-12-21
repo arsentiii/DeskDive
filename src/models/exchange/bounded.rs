@@ -25,7 +25,8 @@ use crate::{
             media, ollama,
             tools::{self, FinishOnSuccess, Scene},
             transport::{
-                AttemptError, Events, Records, Recovery, Transport, invalid_response, output,
+                AttemptError, Events, Records, Recovery, RetryKind, Transport, invalid_response,
+                output,
             },
         },
     },
@@ -405,12 +406,13 @@ impl<C: Codec> Client<C> {
         }
         let prior_len = prior.len();
         let mut recovery = Recovery::default();
+        let mut account_delays = [1, 3, 5].into_iter().enumerate();
         let (calls, updates, finish_rule, text) = loop {
             let reply = match self
                 .complete(
                     ctx,
                     &history.epoch,
-                    recovery.attempts() > 0,
+                    recovery.attempts() > 0 || account_delays.len() < 3,
                     prior,
                     &turn,
                     events,
@@ -418,7 +420,19 @@ impl<C: Codec> Client<C> {
                 .await
             {
                 Ok(reply) => reply,
-                Err(e) if e.limited => {
+                Err(AttemptError {
+                    retry: Some(RetryKind::AccountStatus),
+                    error,
+                }) => {
+                    let Some((index, seconds)) = account_delays.next() else {
+                        return Err(error);
+                    };
+                    // The outer stream owns cancellation and the absolute turn deadline.
+                    crate::models::dev::account_backoff(index + 1, seconds);
+                    tokio::time::sleep(Duration::from_secs(seconds)).await;
+                    continue;
+                }
+                Err(e) if matches!(e.retry, Some(RetryKind::RateLimit)) => {
                     recovery.retry(e.error)?;
                     tokio::time::sleep(std::time::Duration::from_millis(
                         100 * recovery.attempts() as u64,

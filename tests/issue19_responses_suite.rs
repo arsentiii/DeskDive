@@ -1129,6 +1129,117 @@ async fn responses_recovers_grounded_mismatch_and_stream_rate_limit_with_trailin
     );
 }
 
+async fn reject_account(socket: TcpStream) {
+    respond(
+        socket,
+        "401 Unauthorized",
+        "application/json",
+        r#"{"error":{"code":"InvalidAccountStatus","message":"hidden-detail"}}"#,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn account_backoff_retries_tool_feedback_without_replaying_the_tool() {
+    let listener = bind().await;
+    let model = brain::build(&profile(&listener), None).unwrap();
+    let (traced, lines) = capture_trace(model);
+    let server = async {
+        let (socket, _) = responses_request(&listener).await;
+        sse(socket, &[
+            call(0, "c1", "text"),
+            json!({"type":"response.function_call_arguments.done","item_id":"fc_c1","arguments":r#"{"text":"hello"}"#}),
+            json!({"type":"response.completed"}),
+        ]).await;
+        let (socket, original) = responses_request(&listener).await;
+        assert_eq!(
+            original["input"].as_array().unwrap().last().unwrap()["call_id"],
+            "c1"
+        );
+        reject_account(socket).await;
+        let (socket, retry) = responses_request(&listener).await;
+        assert_eq!(original, retry);
+        sse(socket, &[json!({"type":"response.completed"})]).await;
+    };
+    let client = async {
+        let actions = run(
+            &*traced,
+            vec![frame(42, 20, 10), BrainInput::Text("type".into())],
+        )
+        .await;
+        assert_eq!(actions, [action("c1", 1, 42, Action::Text("hello".into()))]);
+        assert_eq!(
+            run(&*traced, vec![result("c1")]).await,
+            [BrainEvent::Finished]
+        );
+    };
+    tokio::join!(server, client);
+    assert_eq!(traced.usage().retries, 1);
+    let log = lines.lock().unwrap().join("\n");
+    assert!(log.contains("HTTP 401 (InvalidAccountStatus) in 1s (1/3)"));
+    assert!(log.contains("retry=true"));
+    assert!(!log.contains("hidden-detail"));
+}
+
+#[tokio::test]
+async fn account_backoff_stops_after_three_retries() {
+    let listener = bind().await;
+    let model = brain::build(&profile(&listener), None).unwrap();
+    let mut ctx = context();
+    ctx.deadline = Instant::now() + Duration::from_secs(18);
+    let server = async {
+        for delay in [0, 1, 3, 5] {
+            let start = Instant::now();
+            let (socket, _) = responses_request(&listener).await;
+            assert!(start.elapsed() >= Duration::from_secs(delay));
+            reject_account(socket).await;
+        }
+    };
+    let mut events = model.open(ctx, prompt("check"));
+    let ((), result) = tokio::join!(server, events.try_next());
+    assert!(
+        matches!(result,Err(ModelError::Transport(message)) if message=="HTTP 401 (InvalidAccountStatus)")
+    );
+    assert_eq!(model.usage().retries, 3);
+}
+
+#[tokio::test]
+async fn cancelling_account_backoff_stops_before_resending() {
+    let listener = bind().await;
+    let model = brain::build(&profile(&listener), None).unwrap();
+    let ctx = context();
+    let token = ctx.cancellation_token.clone();
+    let traced = deskdive::models::dev::trace(model, move |line| {
+        if line.contains("InvalidAccountStatus") {
+            token.cancel();
+        }
+    });
+    let server = async {
+        let (socket, _) = responses_request(&listener).await;
+        reject_account(socket).await;
+    };
+    let mut events = traced.open(ctx, prompt("check"));
+    let ((), result) = tokio::join!(server, events.try_next());
+    assert!(matches!(result, Err(ModelError::Cancelled)));
+    assert_eq!(traced.usage().retries, 0);
+}
+
+#[tokio::test]
+async fn account_backoff_respects_the_turn_deadline() {
+    let listener = bind().await;
+    let model = brain::build(&profile(&listener), None).unwrap();
+    let mut ctx = context();
+    ctx.deadline = Instant::now() + Duration::from_millis(500);
+    let server = async {
+        let (socket, _) = responses_request(&listener).await;
+        reject_account(socket).await;
+    };
+    let mut events = model.open(ctx, prompt("check"));
+    let ((), result) = tokio::join!(server, events.try_next());
+    assert!(matches!(result, Err(ModelError::DeadlineExceeded)));
+    assert_eq!(model.usage().retries, 0);
+}
+
 #[tokio::test]
 async fn responses_rate_limit_stops_after_three_attempts() {
     let listener = bind().await;
@@ -1293,7 +1404,7 @@ async fn dev_trace_links_actions_and_feedback_without_exposing_private_fields() 
             socket,
             "401 Unauthorized",
             "application/json",
-            r#"{"error":{"code":"InvalidAccountStatus","message":"hidden-detail"}}"#,
+            r#"{"error":{"code":"InvalidSession","message":"hidden-detail InvalidAccountStatus"}}"#,
         )
         .await;
         let (socket, _, _) = request(&listener).await;
@@ -1337,7 +1448,7 @@ async fn dev_trace_links_actions_and_feedback_without_exposing_private_fields() 
         "UnknownFocus",
         "reply No focus.",
         "HTTP 401",
-        "InvalidAccountStatus",
+        "InvalidSession",
         "[redacted]",
     ] {
         assert!(log.contains(expected), "missing {expected} in {log}");

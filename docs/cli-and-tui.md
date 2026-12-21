@@ -54,6 +54,12 @@ for Aggregate HTTP, which omits the request line. WebSocket traces show
 normalized events without HTTP status or timing. Only the Responses API
 can add public summaries.
 
+For HTTP model turns, a 401 with the structured error code or type
+`InvalidAccountStatus` triggers up to three retries after 1, 3 and 5 seconds.
+The trace shows each wait. Cancellation and the original turn deadline still
+apply. Other 401 responses fail immediately. Retrying the rejected request
+does not replay earlier desktop actions.
+
 DeskDive omits raw images, audio, headers and private reasoning.
 It masks common credential patterns and limits each preview to 2,048 characters.
 Prompts, action arguments and replies can still contain sensitive information.

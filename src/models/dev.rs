@@ -144,6 +144,15 @@ pub(super) fn request(model: Option<&str>, image: bool, retry: bool) {
     });
 }
 
+pub(super) fn account_backoff(attempt: usize, seconds: u64) {
+    let _ = ACTIVE.try_with(|trace| {
+        trace.line(
+            "retry",
+            &format!("HTTP 401 (InvalidAccountStatus) in {seconds}s ({attempt}/3)"),
+        );
+    });
+}
+
 pub(super) fn http_status(status: u16, elapsed: Duration) {
     let _ = ACTIVE.try_with(|trace| {
         trace.line(

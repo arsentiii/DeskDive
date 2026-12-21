@@ -356,12 +356,12 @@ fn check_error(value: &Value, prefix: &str) -> Result<(), ModelError> {
     Err(ModelError::Protocol(provider_message(prefix, error)))
 }
 
-async fn http_error(response: reqwest::Response) -> ModelError {
+async fn http_error(response: reqwest::Response) -> AttemptError {
     let code = response.status().as_u16();
     let status = format!("HTTP {code}");
     // The transcription streaming probe matches these exact strings to retry.
     if matches!(code, 400 | 422 | 501) && response.url().path().ends_with("/audio/transcriptions") {
-        return ModelError::Transport(status);
+        return ModelError::Transport(status).into();
     }
     let mut body = Vec::new();
     let mut reader = response
@@ -369,12 +369,32 @@ async fn http_error(response: reqwest::Response) -> ModelError {
         .map_err(io::Error::other)
         .into_async_read()
         .take(4096);
-    if reader.read_to_end(&mut body).await.is_ok()
-        && let Ok(value) = serde_json::from_slice::<Value>(&body)
-    {
-        return ModelError::Transport(provider_message(&status, &value["error"]));
+    let payload = if reader.read_to_end(&mut body).await.is_ok() {
+        serde_json::from_slice::<Value>(&body).ok()
+    } else {
+        None
+    };
+    let error = payload
+        .as_ref()
+        .map(|v| &v["error"])
+        .unwrap_or(&Value::Null);
+    // Only a rejected HTTP request can qualify, never a message in a 200 stream.
+    let retry = match code {
+        429 => Some(RetryKind::RateLimit),
+        401 if error
+            .get("code")
+            .or_else(|| error.get("type"))
+            .and_then(Value::as_str)
+            == Some("InvalidAccountStatus") =>
+        {
+            Some(RetryKind::AccountStatus)
+        }
+        _ => None,
+    };
+    AttemptError {
+        error: ModelError::Transport(provider_message(&status, error)),
+        retry,
     }
-    ModelError::Transport(status)
 }
 
 fn ws_error(_: WsError) -> ModelError {
@@ -454,23 +474,25 @@ pub struct Records {
     pub done: bool,
 }
 
+pub(in crate::models) enum RetryKind {
+    RateLimit,
+    AccountStatus,
+}
+
 pub(in crate::models) struct AttemptError {
     pub error: ModelError,
-    pub limited: bool,
+    pub retry: Option<RetryKind>,
 }
 
 impl From<ModelError> for AttemptError {
     fn from(error: ModelError) -> Self {
-        Self {
-            error,
-            limited: false,
-        }
+        Self { error, retry: None }
     }
 }
 
 impl AttemptError {
     pub(in crate::models) fn non_retryable(mut self) -> Self {
-        self.limited = false;
+        self.retry = None;
         self
     }
 
@@ -482,7 +504,10 @@ impl AttemptError {
                     Some("429" | "rate_limit_exceeded" | "rate_limit_error" | "rate_limit")
                 )
         });
-        Self { error, limited }
+        Self {
+            error,
+            retry: limited.then_some(RetryKind::RateLimit),
+        }
     }
 }
 
@@ -526,11 +551,7 @@ impl Records {
         );
         let response = response.map_err(|_| ModelError::Transport("HTTP request failed".into()))?;
         if !response.status().is_success() {
-            let limited = response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS;
-            return Err(AttemptError {
-                error: http_error(response).await,
-                limited,
-            });
+            return Err(http_error(response).await);
         }
         let single = response
             .headers()
